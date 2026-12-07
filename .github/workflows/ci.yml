@@ -17,10 +17,13 @@ on:
 permissions:
   contents: read
 
-# Nowy push do tej samej gałęzi przerywa poprzedni, niedokończony przebieg.
+# Przy pull requestach nowy push przerywa poprzedni, niedokończony przebieg.
+# Na main i tagach — nie: każdy commit ma dostać własny obraz sha-…,
+# bo właśnie po tym tagu robi się wdrożenia i wycofania. Przerwany build
+# zostawiłby dziurę w historii obrazów.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
