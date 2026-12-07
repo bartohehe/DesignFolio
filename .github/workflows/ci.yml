@@ -61,7 +61,10 @@ jobs:
   image:
     name: Obraz Dockera
     needs: test
-    if: github.event_name == 'push'
+    # Obraz przy pushu i przy ręcznym uruchomieniu — ale nie dla pull requestów:
+    # tam token nie ma prawa zapisu do rejestru, a obraz z gałęzi PR i tak
+    # nie powinien lądować obok wydań.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
