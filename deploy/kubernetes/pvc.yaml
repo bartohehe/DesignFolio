@@ -1,0 +1,21 @@
+# Cały stan aplikacji: baza SQLite + pliki (oryginały i miniatury).
+#
+# UWAGA na rodzaj pamięci: SQLite w trybie WAL używa pamięci współdzielonej
+# i blokad plików, które na NFS (i części innych systemów sieciowych) działają
+# zawodnie — kończy się to uszkodzoną bazą. Używaj wolumenu blokowego albo
+# lokalnego dysku węzła: local-path w k3s, Longhorn, dysk chmurowy itp.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: designfolio-data
+  labels:
+    app.kubernetes.io/name: designfolio
+spec:
+  # Jeden pod naraz — i tak tylko on może pisać do bazy.
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  # Brak storageClassName = domyślna klasa klastra (w k3s: local-path).
+  # storageClassName: longhorn

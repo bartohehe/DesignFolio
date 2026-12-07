@@ -1,6 +1,10 @@
 # Wszystko, czego build kontekst nie potrzebuje — im mniej, tym szybszy build.
 .git
 .gitignore
+.gitattributes
+.github
+.release
+deploy
 .claude
 .codex
 .cursor

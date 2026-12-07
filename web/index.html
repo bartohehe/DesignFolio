@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#171310" />
+    <!--
+      Kolejność ma znaczenie: PNG z sizes="32x32" jest rezerwą dla przeglądarek
+      bez obsługi SVG; bez atrybutu sizes Chrome potrafi wybrać go zamiast SVG.
+      Źródłem jest favicon.svg — PNG są z niego wyrenderowane.
+    -->
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>DesignFolio</title>
   </head>
   <body>

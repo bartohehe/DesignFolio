@@ -1,0 +1,28 @@
+# Wdrożenie DesignFolio na Kubernetes.
+#
+#   kubectl apply -k deploy/kubernetes
+#
+# Kustomize jest wbudowany w kubectl — nie trzeba nic doinstalowywać.
+# Szczegóły, w tym co zmienić przed pierwszym wdrożeniem: README.md, sekcja Kubernetes.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: designfolio
+
+resources:
+  - namespace.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+
+# Obraz budowany przez .github/workflows/ci.yml. Manifesty używają krótkiej
+# nazwy "designfolio", a kustomize podmienia ją tutaj — dzięki temu wersję
+# zmienia się w jednym miejscu (albo z workflow Deploy, bez edycji plików).
+#
+# "latest" wskazuje na ostatni build z gałęzi main. Do powtarzalnych wdrożeń
+# lepiej użyć konkretnego tagu: sha-1a2b3c4 albo v1.2.0.
+images:
+  - name: designfolio
+    newName: ghcr.io/bartohehe/designfolio
+    newTag: latest

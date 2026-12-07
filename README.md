@@ -1,4 +1,8 @@
+<img src="web/public/favicon.svg" alt="" width="72" height="72">
+
 # DesignFolio
+
+[![CI](https://github.com/bartohehe/DesignFolio/actions/workflows/ci.yml/badge.svg)](https://github.com/bartohehe/DesignFolio/actions/workflows/ci.yml)
 
 Prywatny, self-hostowany katalog rzeczy cyfrowych: projektów programistycznych,
 rysunków, modeli i druków 3D, notatek, zdjęć i linków.
@@ -49,6 +53,128 @@ cd web && npm ci && npm run build && cd .. && go build -o designfolio ./cmd/serv
 Frontend jest wtedy wbudowany w plik wykonywalny przez `go:embed` — na serwer
 kopiuje się jeden plik.
 
+## Kubernetes
+
+Gotowe manifesty leżą w [deploy/kubernetes/](deploy/kubernetes/) (kustomize,
+wbudowany w `kubectl`), a obraz buduje i publikuje GitHub Actions.
+
+### Jak to działa
+
+1. **Push do `main`** → workflow [CI](.github/workflows/ci.yml) puszcza testy,
+   a gdy przejdą, buduje obraz na `linux/amd64` i `linux/arm64` (Raspberry Pi,
+   serwery ARM) i wypycha go do `ghcr.io/bartohehe/designfolio` z tagami
+   `sha-1a2b3c4` i `latest`. Tag gita `v1.2.0` daje dodatkowo `1.2.0` i `1.2`.
+2. **Wdrożenie** — ręcznie z terminala albo workflow [Deploy](.github/workflows/deploy.yml)
+   uruchamiany z zakładki Actions.
+
+### Pierwsze wdrożenie
+
+**1. Sprawdź, czy obraz jest publiczny.** Po pierwszym buildzie paczka pojawia się
+w zakładce *Packages* profilu. Jeśli `kubectl` zgłosi `ImagePullBackOff`
+z błędem autoryzacji, ustaw ją w *Package settings → Change visibility* na
+**Public** — repozytorium jest publiczne, więc nic się nie ujawnia. (Albo zostaw
+prywatną i dodaj `imagePullSecrets` z tokenem `read:packages`.)
+
+**2. Ustaw adres** w [ingress.yaml](deploy/kubernetes/ingress.yaml) — pole `host`
+(domyślnie `designfolio.local`). Jeśli klaster nie ma domyślnej klasy pamięci,
+ustaw `storageClassName` w [pvc.yaml](deploy/kubernetes/pvc.yaml).
+
+**3. Token zapisu** (zalecany, gdy aplikacja jest widoczna w sieci):
+
+```bash
+kubectl create namespace designfolio
+```
+
+```bash
+kubectl -n designfolio create secret generic designfolio --from-literal=APP_TOKEN="$(openssl rand -hex 24)"
+```
+
+Bez sekretu pod i tak wystartuje — z otwartym zapisem.
+
+**4. Wdróż:**
+
+```bash
+kubectl apply -k deploy/kubernetes
+```
+
+```bash
+kubectl -n designfolio rollout status deployment/designfolio
+```
+
+Bez kontrolera Ingress aplikację otworzysz przez port-forward, pod
+http://localhost:8080:
+
+```bash
+kubectl -n designfolio port-forward svc/designfolio 8080:80
+```
+
+### Wdrażanie kolejnych wersji
+
+Z terminala — najlepiej konkretnym tagiem, nie `latest` (tag jest
+w podsumowaniu przebiegu CI):
+
+```bash
+kubectl -n designfolio set image deployment/designfolio designfolio=ghcr.io/bartohehe/designfolio:sha-1a2b3c4
+```
+
+Wycofanie do poprzedniej wersji:
+
+```bash
+kubectl -n designfolio rollout undo deployment/designfolio
+```
+
+Z GitHuba: *Actions → Deploy → Run workflow*, podajesz tag. Workflow potrzebuje
+sekretu repozytorium **`KUBE_CONFIG`** z zawartością pliku kubeconfig (wprost
+albo w base64). W k3s to `/etc/rancher/k3s/k3s.yaml` — podmień w nim
+`server: https://127.0.0.1:6443` na adres serwera widoczny z runnera.
+
+> **Klaster w sieci domowej?** Runner z chmury GitHuba do niego nie dotrze.
+> Zainstaluj [własny runner](https://docs.github.com/actions/hosting-your-own-runners)
+> na maszynie w tej sieci i ustaw zmienną repozytorium `DEPLOY_RUNNER` na
+> `self-hosted` — workflow sam z niego skorzysta, bez edycji pliku.
+
+### Decyzje zapisane w manifestach
+
+- **Jedna replika i strategia `Recreate`.** SQLite przyjmuje jednego piszącego,
+  a wolumen `ReadWriteOnce` podpina się do jednego węzła. Przy domyślnym
+  `RollingUpdate` nowy pod czekałby na wolumen trzymany przez stary. Koszt:
+  kilka sekund przerwy przy wdrożeniu.
+- **Nie NFS.** SQLite w trybie WAL używa pamięci współdzielonej i blokad, które
+  na NFS działają zawodnie. Dobre są: `local-path` (k3s), Longhorn, dyski chmurowe.
+- **Bezpieczeństwo:** proces jako UID 10001, system plików obrazu tylko do odczytu,
+  zero capabilities, seccomp — przestrzeń nazw egzekwuje profil
+  `restricted`. `fsGroup: 10001` sprawia, że świeży wolumen jest zapisywalny.
+- **Upload przez ingress-nginx:** domyślny limit 1 MB odrzuciłby każde zdjęcie,
+  stąd adnotacje `proxy-body-size: 512m` i dłuższe timeouty. Traefik (k3s)
+  limitu nie ma.
+- **Próby zdrowia** na `/api/health`, który sprawdza też bazę. `startupProbe`
+  daje do 2 minut na migracje i budowę indeksu przy pierwszym starcie.
+
+Przed wypuszczeniem tę konfigurację sprawdziłem lokalnie: obraz na obie
+architektury, uruchomiony jako UID 10001 z systemem plików tylko do odczytu
+i wolumenem należącym do roota (tak jak po `fsGroup`). Migracje, upload
+z miniaturami, healthcheck, łagodne zamknięcie i restart z zachowaniem danych
+przeszły. Na żywym klastrze nie było testowane.
+
+### Backup na klastrze
+
+```bash
+kubectl -n designfolio exec deploy/designfolio -- tar -C /app/data -cf - . > designfolio-backup.tar
+```
+
+Odtworzenie:
+
+```bash
+kubectl -n designfolio exec -i deploy/designfolio -- tar -C /app/data -xf - < designfolio-backup.tar
+```
+
+```bash
+kubectl -n designfolio rollout restart deployment/designfolio
+```
+
+Ta sama uwaga co przy `scripts/backup.*`: kopia jest spójna, jeśli w trakcie
+nikt nic nie zapisuje.
+
 ## Konfiguracja
 
 Wszystko przez zmienne środowiskowe albo plik `.env` (skopiuj z `.env.example`).
@@ -85,14 +211,24 @@ internal/
   model/             struktury domenowe: Item, Asset, Tag
 web/
   embed.go           wbudowuje web/dist w binarkę (pakiet Go w katalogu frontendu)
+  public/            ikona aplikacji (favicon.svg = źródło) i manifest PWA
   src/
     api/             klient HTTP i typy odpowiedzi (bez `any`)
     components/      komponenty UI
     routes/          widoki podpięte pod React Router
     styles/tokens.css  JEDYNE miejsce z wartościami designu
+deploy/kubernetes/   manifesty kustomize: Deployment, PVC, Service, Ingress
+.github/workflows/   CI (testy + obraz do ghcr.io) i ręczny Deploy na klaster
 data/                baza + pliki (gitignored) — to się backupuje
 scripts/             skrypty backupu
 ```
+
+### Ikona
+
+Źródłem jest [web/public/favicon.svg](web/public/favicon.svg): arkusz 3×3
+z zakreśloną środkową klatką — te same gesty co w interfejsie. Pliki PNG
+(32, 180, 192, 512 i wariant *maskable* dla Androida) są z niej wyrenderowane;
+przy zmianie ikony trzeba je wygenerować ponownie.
 
 Zasada podziału: handlery w `internal/http` tylko parsują żądanie i wołają
 `store`/`media`. Zero SQL w warstwie HTTP, zero HTTP w warstwie danych.

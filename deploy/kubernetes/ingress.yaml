@@ -1,0 +1,38 @@
+# Wystawienie aplikacji pod nazwą w sieci. Bez kontrolera Ingress w klastrze
+# ten obiekt po prostu leży i nic nie robi — wtedy użyj port-forward (README).
+#
+# Aplikacja nie ma logowania. Zanim wystawisz ją komukolwiek poza sobą,
+# ustaw APP_TOKEN (sekret "designfolio", patrz README) — bez niego każdy,
+# kto dotrze do tego adresu, może dodawać i usuwać rzeczy.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: designfolio
+  labels:
+    app.kubernetes.io/name: designfolio
+  annotations:
+    # ingress-nginx domyślnie odrzuca żądania większe niż 1 MB, czyli każdy
+    # upload zdjęcia albo modelu 3D. Limit zgodny z MAX_UPLOAD_MB w deployment.yaml.
+    nginx.ingress.kubernetes.io/proxy-body-size: "512m"
+    # Wysyłka dużych plików trwa — domyślne 60 s potrafi ją uciąć.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    # Przekazuj upload strumieniem, zamiast buforować go w całości na proxy.
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    # Traefik (domyślny w k3s) nie ma limitu rozmiaru, więc nic nie potrzebuje;
+    # adnotacje nginx po prostu ignoruje.
+spec:
+  # Odkomentuj, jeśli klaster ma kilka kontrolerów albo żaden nie jest domyślny.
+  # ingressClassName: traefik   # albo: nginx
+  rules:
+    # ZMIEŃ na adres, pod którym aplikacja ma być dostępna.
+    - host: designfolio.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: designfolio
+                port:
+                  name: http

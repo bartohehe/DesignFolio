@@ -1,0 +1,102 @@
+# Wdrożenie na klaster Kubernetes — uruchamiane ręcznie:
+# Actions → Deploy → Run workflow → podaj tag obrazu.
+#
+# Wymaga sekretu repozytorium KUBE_CONFIG (plik kubeconfig, zwykły albo
+# zakodowany base64). Instrukcja: README.md, sekcja Kubernetes.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag obrazu: sha-1a2b3c4, v1.2.0 albo latest"
+        required: true
+        default: latest
+
+permissions:
+  contents: read
+
+# Dwa wdrożenia naraz na jeden klaster to proszenie się o kłopoty.
+# Drugie czeka, aż skończy się pierwsze (nie przerywa go).
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: kubectl apply
+    # Runner z chmury GitHuba nie dotrze do klastra w sieci domowej (za NAT-em).
+    # Wtedy zainstaluj własny runner w tej sieci i ustaw zmienną repozytorium
+    # DEPLOY_RUNNER=self-hosted — bez edytowania tego pliku.
+    runs-on: ${{ vars.DEPLOY_RUNNER || 'ubuntu-latest' }}
+    # Środowisko "production" pozwala w ustawieniach repo dodać wymóg
+    # ręcznej akceptacji przed każdym wdrożeniem.
+    environment: production
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-kubectl@v5
+
+      - name: Dostęp do klastra
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          if [ -z "$KUBE_CONFIG" ]; then
+            echo "::error::Brak sekretu KUBE_CONFIG — instrukcja w README, sekcja Kubernetes."
+            exit 1
+          fi
+          mkdir -p ~/.kube
+          # Przyjmujemy kubeconfig i w base64, i wprost: zwykły YAML nie jest
+          # poprawnym base64, więc dekodowanie się na nim wywróci.
+          if printf '%s' "$KUBE_CONFIG" | base64 -d > ~/.kube/config 2>/dev/null \
+             && grep -q 'apiVersion' ~/.kube/config; then
+            echo "kubeconfig: base64"
+          else
+            printf '%s\n' "$KUBE_CONFIG" > ~/.kube/config
+            echo "kubeconfig: zwykły tekst"
+          fi
+          chmod 600 ~/.kube/config
+          kubectl version --request-timeout=15s
+
+      - name: Wybór wersji obrazu
+        run: |
+          # Tag trafia do pliku YAML — przepuszczamy tylko znaki dozwolone w tagu obrazu.
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+            echo "::error::Niepoprawny tag obrazu: $TAG"
+            exit 1
+          fi
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+
+          # Nakładka kustomize zmienia sam tag — manifesty w repo zostają nietknięte.
+          mkdir -p .release
+          cat > .release/kustomization.yaml <<EOF
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../deploy/kubernetes
+          images:
+            - name: ${IMAGE}
+              newTag: ${TAG}
+          EOF
+
+          echo "Wdrażany obraz:"
+          kubectl kustomize .release | grep -E '^\s+image:'
+
+      - name: Wdrożenie
+        run: |
+          kubectl apply -k .release
+          # Ten sam tag "latest" nie zmienia specyfikacji poda, więc Kubernetes
+          # niczego sam nie przeładuje — wymuszamy restart, żeby pobrał nowy obraz.
+          if [ "$TAG" = "latest" ]; then
+            kubectl -n designfolio rollout restart deployment/designfolio
+          fi
+          kubectl -n designfolio rollout status deployment/designfolio --timeout=180s
+
+      - name: Stan po wdrożeniu
+        if: always()
+        run: |
+          kubectl -n designfolio get pods -o wide
+          kubectl -n designfolio get deployment designfolio \
+            -o jsonpath='{"obraz: "}{.spec.template.spec.containers[0].image}{"\n"}'

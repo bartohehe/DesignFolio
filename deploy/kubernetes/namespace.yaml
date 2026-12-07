@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: designfolio
+  labels:
+    app.kubernetes.io/name: designfolio
+    # Pod spełnia profil "restricted" (non-root, bez eskalacji uprawnień,
+    # bez dodatkowych capabilities, seccomp) — klaster może to egzekwować.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -1,0 +1,115 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: designfolio
+  labels:
+    app.kubernetes.io/name: designfolio
+spec:
+  # Dokładnie jedna replika. SQLite przyjmuje jednego piszącego, a wolumen
+  # ReadWriteOnce da się podpiąć tylko do jednego węzła — druga replika
+  # nie miałaby ani bazy, ani plików.
+  replicas: 1
+  # Recreate zamiast domyślnego RollingUpdate: przy RollingUpdate nowy pod
+  # startowałby, zanim stary odda wolumen, i czekałby na niego w nieskończoność
+  # (albo — na tym samym węźle — dwa procesy pisałyby do jednej bazy naraz).
+  # Cena: kilka sekund przerwy przy każdym wdrożeniu.
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: designfolio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: designfolio
+    spec:
+      # Aplikacja nie rozmawia z API Kubernetes — token konta usługi zbędny.
+      automountServiceAccountToken: false
+      # Serwer zamyka się łagodnie po SIGTERM (do 15 s na dokończenie żądań).
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # fsGroup sprawia, że kubelet nadaje wolumenowi grupę 10001 — bez tego
+        # świeży wolumen należy do roota i proces bez uprawnień nie zapisze bazy.
+        fsGroup: 10001
+        # Zmienia właściciela tylko przy niezgodności, a nie przy każdym starcie
+        # (przy tysiącach plików pełne chown spowalniałoby start o minuty).
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: designfolio
+          # Krótka nazwa — kustomization.yaml podmienia ją na pełny adres i tag.
+          image: designfolio
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: APP_ADDR
+              value: "0.0.0.0:8080"
+            - name: DATA_DIR
+              value: /app/data
+            - name: MAX_UPLOAD_MB
+              value: "512"
+            # Opcjonalny token zapisu z sekretu "designfolio". optional: true
+            # oznacza, że bez sekretu pod i tak wystartuje — z otwartym zapisem.
+            - name: APP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: designfolio
+                  key: APP_TOKEN
+                  optional: true
+          # Przy pierwszym starcie na dużym katalogu migracje i budowa indeksu
+          # wyszukiwania mogą chwilę potrwać — startupProbe daje na to do 2 minut,
+          # zanim do gry wejdzie livenessProbe.
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              # Najwięcej pamięci zjada generowanie miniatur: zdekodowane zdjęcie
+              # 24 Mpx to ~100 MB w RAM, a skalowanie robi z niego kopie.
+              # Limitu CPU celowo nie ma — dławiłby tylko te krótkie skoki.
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            # System plików obrazu tylko do odczytu: aplikacja pisze wyłącznie
+            # do /app/data (wolumen) i ewentualnie /tmp (emptyDir niżej).
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: designfolio-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi

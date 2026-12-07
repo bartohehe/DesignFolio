@@ -20,6 +20,9 @@ web/dist/*
 # Kopie zapasowe robione przez scripts/backup.*
 /backups/
 
+# Tymczasowa nakładka kustomize tworzona przez workflow Deploy
+/.release/
+
 # Narzędzia i edytory
 .idea/
 .vscode/

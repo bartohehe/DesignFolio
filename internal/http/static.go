@@ -3,9 +3,20 @@ package httpapi
 import (
 	"errors"
 	"io/fs"
+	"mime"
 	"net/http"
 	"strings"
 )
+
+// init rejestruje typ manifestu PWA. Wbudowana tablica typów w Go go nie zna,
+// a obraz alpine nie ma /etc/mime.types, z którego Go czyta resztę — bez tego
+// manifest szedłby jako text/plain.
+//
+// init() to specjalna funkcja: Go woła ją automatycznie przy ładowaniu pakietu,
+// przed main(). Nie da się jej wywołać ręcznie.
+func init() {
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
 
 // spaHandler serwuje zbudowany frontend z systemu plików (w prod: z binarki,
 // przez go:embed). Kluczowa jest obsługa "SPA fallback": React Router obsługuje
